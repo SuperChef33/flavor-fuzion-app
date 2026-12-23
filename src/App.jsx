@@ -10,6 +10,27 @@ const COMBO_TIERS = [
   { id: "5x5", label: "5 Entrées + 5 Sides", entrees: 5, sides: 5, discount: 0.07, badge: "7% OFF", color: "#CDB4DB" },
 ];
 
+// ── Promo codes ───────────────────────────────────────────────────────────────
+// To add a code, copy the FRESH15 line. "ends" is the moment the code stops working (Eastern time).
+const PROMO_CODES = {
+  FRESH15: { percent: 15, ends: "2027-02-01T00:00:00-05:00", lastDay: "January 31, 2027" },
+};
+// Menu categories that count as meal prep. Catering, private dinners, cookies, sweets and workplace lunches don't.
+const PROMO_CATEGORIES = ["Meal Prep", "Sides", "Soup", "Entree", "Burger"];
+
+function checkPromo(text, cartItems, comboItems) {
+  const code = text.replace(/\s+/g, "").toUpperCase();
+  if (!code) return null;
+  const promo = Object.hasOwn(PROMO_CODES, code) ? PROMO_CODES[code] : null;
+  if (!promo) return { error: "We don't recognize that code. Check the spelling, or clear the box to continue." };
+  if (Date.now() >= Date.parse(promo.ends)) return { error: `This code ended on ${promo.lastDay}. Clear the box to continue.` };
+  // Combos get the promo off the regular price in place of the smaller combo discount, so the two don't stack.
+  const eligible = cartItems.filter((i) => PROMO_CATEGORIES.includes(i.category)).reduce((t, i) => t + Number(i.price) * i.qty, 0)
+    + comboItems.reduce((t, c) => t + c.rawTotal, 0);
+  const savings = Math.round(eligible * promo.percent) / 100;
+  return { code, percent: promo.percent, eligible, savings, hasItems: cartItems.length + comboItems.length > 0 };
+}
+
 const PLACEHOLDERS = {
   "Herb-Crusted Salmon Bowl": "https://images.unsplash.com/photo-1467003909585-2f8a72700288?w=600&q=80",
   "Mediterranean Chicken":   "https://vqhhwukvheezunccehzm.supabase.co/storage/v1/object/public/Menu%20Items/IMG-20260501-WA0021.jpg",
@@ -274,8 +295,9 @@ function OrderForm({ cartItems, comboItems, onSuccess, onCancel }) {
     event_date: "", event_time: "",
     guest_count: "", entree_count: "", appetizer_count: "", side_count: "",
     gluten_free: false, organic: false,
-    dietary_notes: "",
+    dietary_notes: "", promo_code: "",
   });
+  const [promoChecked, setPromoChecked] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState({});
   const set = (k, v) => setForm((p) => ({ ...p, [k]: v }));
@@ -287,12 +309,14 @@ function OrderForm({ cartItems, comboItems, onSuccess, onCancel }) {
     else if (!/\S+@\S+\.\S+/.test(form.customer_email)) e.customer_email = "Enter a valid email";
     if (!form.event_date) e.event_date = "Please choose a date";
     if (!form.guest_count || Number(form.guest_count) < 1) e.guest_count = "Enter number of guests";
+    const promo = checkPromo(form.promo_code, cartItems, comboItems);
+    if (promo?.error) e.promo_code = promo.error;
     return e;
   };
 
   const submit = async () => {
     const e = validate();
-    if (Object.keys(e).length) { setErrors(e); return; }
+    if (Object.keys(e).length) { setErrors(e); setPromoChecked(true); return; }
     setSubmitting(true);
     try {
       const regularItems = cartItems.map((i) => ({ id: i.id, name: i.name, price: i.price, qty: i.qty }));
@@ -302,12 +326,22 @@ function OrderForm({ cartItems, comboItems, onSuccess, onCancel }) {
         sides: c.sides.map((i) => i.name),
         rawTotal: c.rawTotal, discountedTotal: c.discountedTotal, savings: c.savings,
       }));
+      // The promo goes at the top of the notes so it shows in Heather's order email.
+      const promo = checkPromo(form.promo_code, cartItems, comboItems);
+      const promoNote = promo
+        ? `PROMO CODE ${promo.code}: ${promo.percent}% off first meal prep order.` +
+          (promo.eligible > 0 ? ` Meal prep at regular price $${promo.eligible.toFixed(2)}, take off $${promo.savings.toFixed(2)}${comboItems.length ? " (replaces the combo discount)" : ""}.` : promo.hasItems ? " No meal prep items in this order yet." : "") +
+          " Check that this is a new customer."
+        : "";
+      // Checked preferences also go in the notes, so they reach Heather with the order.
+      const preferences = [form.gluten_free && "GLUTEN-FREE", form.organic && "ORGANIC INGREDIENTS"].filter(Boolean);
+      const preferenceNote = preferences.length ? `CUSTOMER REQUESTED: ${preferences.join(" and ")}` : "";
       const payload = {
         customer_name: form.customer_name.trim(), customer_email: form.customer_email.trim(),
         customer_phone: form.customer_phone.trim() || null, event_date: form.event_date,
         event_time: form.event_time || null, guest_count: Number(form.guest_count) || null,
         entree_count: Number(form.entree_count) || null, appetizer_count: Number(form.appetizer_count) || null,
-        side_count: Number(form.side_count) || null, dietary_notes: form.dietary_notes.trim() || null,
+        side_count: Number(form.side_count) || null, dietary_notes: [preferenceNote, promoNote, form.dietary_notes.trim()].filter(Boolean).join("\n\n") || null,
         items: [...regularItems, ...combosSummary],
         status: "new",
       };
@@ -323,6 +357,8 @@ function OrderForm({ cartItems, comboItems, onSuccess, onCancel }) {
   };
 
   const err = (k) => errors[k] ? <div style={{ fontFamily: "'DM Sans', sans-serif", fontSize: "12px", color: "#E76F51", marginTop: "4px" }}>{errors[k]}</div> : null;
+
+  const promoResult = promoChecked ? checkPromo(form.promo_code, cartItems, comboItems) : null;
 
   const allItems = [
     ...cartItems.map((i) => ({ key: i.id, thumb: getImage(i), name: i.name, sub: `$${i.price} × ${i.qty}` })),
@@ -391,6 +427,26 @@ function OrderForm({ cartItems, comboItems, onSuccess, onCancel }) {
         </div>
       </div>
       <Field label="Any allergies or dietary restrictions?"><textarea style={{ ...inputStyle, height: "100px", resize: "vertical" }} placeholder="e.g. 3 guests are gluten-free, 1 is allergic to shellfish…" value={form.dietary_notes} onChange={(e) => set("dietary_notes", e.target.value)} onFocus={(e) => e.target.style.borderColor="#1A1208"} onBlur={(e) => e.target.style.borderColor="#D4C9B8"} /></Field>
+
+      <div style={{ marginBottom: "18px" }}>
+        <label htmlFor="promo-code" style={labelStyle}>Promo Code</label>
+        <div style={{ display: "flex", gap: "10px" }}>
+          <input id="promo-code" style={{ ...inputStyle, flex: 1, minWidth: 0, textTransform: "uppercase" }} placeholder="Enter code" autoComplete="off" autoCapitalize="characters" value={form.promo_code}
+            onChange={(e) => { set("promo_code", e.target.value); setPromoChecked(false); setErrors((p) => ({ ...p, promo_code: undefined })); }}
+            onKeyDown={(e) => { if (e.key === "Enter") setPromoChecked(true); }} />
+          <button type="button" onClick={() => setPromoChecked(true)} style={{ padding: "0 20px", border: "none", borderRadius: "10px", background: "#4A1B6B", color: "#FEFAF4", fontFamily: "'DM Sans', sans-serif", fontSize: "14px", fontWeight: 500, cursor: "pointer" }}>Apply</button>
+        </div>
+        <div role="status" style={{ fontFamily: "'DM Sans', sans-serif", fontSize: "13px", lineHeight: 1.5, marginTop: "6px", color: promoResult?.error ? "#C4400A" : "#1F6B45" }}>
+          {promoResult?.error}
+          {promoResult && !promoResult.error && (
+            promoResult.eligible > 0
+              ? `${promoResult.code} applied: about $${promoResult.savings.toFixed(2)} off your meal prep${comboItems.length ? ", in place of the combo discount" : ""}. For first meal prep orders. Heather will confirm your final price.`
+              : promoResult.hasItems
+                ? `${promoResult.code} is for meal prep, and there's no meal prep in your order yet.`
+                : `${promoResult.code} added: ${promoResult.percent}% off your first meal prep order. Heather will include it in your quote.`
+          )}
+        </div>
+      </div>
 
       {errors.submit && <div style={{ background: "#FEF0ED", border: "1px solid #E76F51", borderRadius: "10px", padding: "12px 16px", fontFamily: "'DM Sans', sans-serif", fontSize: "13px", color: "#E76F51", marginBottom: "16px" }}>{errors.submit}</div>}
 
