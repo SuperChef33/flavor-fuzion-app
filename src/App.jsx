@@ -644,6 +644,13 @@ function WorkplaceLunch({ onAddToCart }) {
         <div style={{ fontSize: "64px" }}>🏢</div>
       </div>
 
+      {/* First Responders offer */}
+      <div style={{ background: "linear-gradient(135deg, #0F1A0F 0%, #4A1B6B 100%)", borderRadius: "16px", padding: "24px 28px", marginBottom: "36px", textAlign: "center" }}>
+        <div style={{ fontFamily: "'DM Sans', sans-serif", fontSize: "12px", fontWeight: 600, letterSpacing: "0.12em", textTransform: "uppercase", color: "#E8C547", marginBottom: "6px" }}>🚨 First Responders</div>
+        <div style={{ fontFamily: "'Cormorant Garamond', serif", fontSize: "28px", fontWeight: 600, lineHeight: 1.2, color: "#F5E4A0", marginBottom: "8px" }}>15% off workplace lunch orders</div>
+        <div style={{ fontFamily: "'DM Sans', sans-serif", fontSize: "14px", lineHeight: 1.6, color: "#FEFAF4" }}>Just mention it in your order notes or when you call. Thank you for your service! ❤️</div>
+      </div>
+
       {loading && <div style={{ textAlign: "center", paddingTop: "40px", fontFamily: "'DM Sans', sans-serif", color: "#B5A48C" }}>Loading menu…</div>}
 
       {!loading && items.length === 0 && (
